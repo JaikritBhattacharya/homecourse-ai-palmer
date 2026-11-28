@@ -46,7 +46,11 @@ export function makeDraws(count,seed=20261108) {
   }
   return draws;
 }
-export function simulate({hole,grid,club,profiles,draws,weatherDelta=0,keepShots=false}) {
+export function localRollMultiplier(grid,index,weatherDelta=0,useTerrain=true) {
+  const local=useTerrain&&index>=0 ? .73+grid.data[index+1]/255*.78 : 1;
+  return clamp(local+weatherDelta,.73,1.51);
+}
+export function simulate({hole,grid,club,profiles,draws,weatherDelta=0,keepShots=false,useTerrain=true}) {
   const count=draws.length/3;
   const scores=new Float64Array(count),rates={fairway:0,rough:0,green:0,sand:0,water:0,trees:0,built:0,native:0,unmapped:0};
   const names={1:'fairway',2:'rough',3:'green',5:'sand',6:'water',7:'trees',8:'built',9:'native',255:'unmapped'};
@@ -55,7 +59,7 @@ export function simulate({hole,grid,club,profiles,draws,weatherDelta=0,keepShots
   const [mx,my]=hole.pixel_m,[tx,ty]=hole.tee;
   const refRoll=referenceRoll(club,profiles),step=Math.min(mx,my)/YARD/2;
   const shots=[];
-  let totalScore=0,totalRoll=0,totalDistance=0,totalRemaining=0;
+  let totalScore=0,totalRoll=0,totalDistance=0,totalRemaining=0,landingSd=0,conditionCount=0;
   function sample(x,y) {
     const ix=Math.floor(x),iy=Math.floor(y);
     return ix<0||iy<0||ix>=grid.width||iy>=grid.height ? -1 : (iy*grid.width+ix)*4;
@@ -66,17 +70,24 @@ export function simulate({hole,grid,club,profiles,draws,weatherDelta=0,keepShots
     const lx=tx+gx/mx,ly=ty+gy/my;
     const idx=sample(lx,ly);
     let lie=idx<0?255:grid.data[idx];
-    const multiplier=clamp((idx<0?1:.73+grid.data[idx+1]/255*.78)+weatherDelta,.73,1.51);
-    const friction=stops.has(lie)?0:lie===2?.55:lie===3?.65:lie===9?.35:1;
-    const roll=refRoll*multiplier*friction*clamp(1+.30*draws[i*3+2],0,2);
-    let traveled=0,x=lx,y=ly;
+    if(idx>=0&&grid.data[idx+2]>0){
+      landingSd+=(grid.data[idx+2]-1)/254*6.7-3.35;
+      conditionCount++;
+    }
+    // Spend reference-roll distance as the ball crosses local terrain and lies.
+    // Lower local multipliers consume that budget faster, shortening the roll.
+    let budget=refRoll*clamp(1+.30*draws[i*3+2],0,2);
+    let traveled=0,x=lx,y=ly,index=idx;
     const norm=Math.hypot(gx,gy),rx=gx/norm*YARD/mx,ry=gy/norm*YARD/my;
-    for(let d=step;traveled<roll;d+=step) {
-      traveled=Math.min(d,roll);
+    while(budget>1e-9&&!stops.has(lie)){
+      const friction=lie===2?.55:lie===3?.65:lie===9?.35:1;
+      const multiplier=localRollMultiplier(grid,index,weatherDelta,useTerrain)*friction;
+      const distance=Math.min(step,budget*multiplier);
+      budget-=distance/multiplier;
+      traveled+=distance;
       x=lx+traveled*rx;y=ly+traveled*ry;
-      const index=sample(x,y);
+      index=sample(x,y);
       lie=index<0?255:grid.data[index];
-      if(stops.has(lie)) break;
     }
     const remaining=Math.hypot((x-hole.green[0])*mx,(y-hole.green[1])*my)/YARD;
     const distance=Math.hypot((x-tx)*mx,(y-ty)*my)/YARD;
@@ -88,7 +99,8 @@ export function simulate({hole,grid,club,profiles,draws,weatherDelta=0,keepShots
   for(const key in rates) rates[key]/=count;
   return {id:club.id,name:club.name,aim:club.aim||0,carry:club.carry,width:shotWidth(club),
     score:totalScore/count,meanRoll:totalRoll/count,meanTotal:totalDistance/count,
-    remaining:totalRemaining/count,rates,scores,shots};
+    remaining:totalRemaining/count,rates,scores,shots,
+    landingConditionSd:conditionCount?landingSd/conditionCount:null,conditionCoverage:conditionCount/count};
 }
 export function pairedDifference(a,b) {
   let sum=0,sq=0;

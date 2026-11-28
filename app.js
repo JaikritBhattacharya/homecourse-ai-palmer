@@ -1,5 +1,7 @@
-import {baseHeading,shotWidth,referenceRoll,clamp,YARD} from './simulation.mjs';
+import {shotWidth,referenceRoll,clamp} from './simulation.mjs';
 import {fetchWeather} from './weather.mjs';
+import {toFramePoint,targetGeometry} from './map-geometry.mjs';
+import {generateYardageBook,downloadBlob} from './yardage-book.mjs';
 const $=id=>document.getElementById(id);
 const colors=['#ffde64','#76e1ff','#ffa5d1','#c8f38b','#e7b8ff','#ffb378','#a6ffeb'];
 const storeKey='hcai-palmer-shot-menu-v1';
@@ -24,8 +26,6 @@ function validClub(c){
 function aimFor(c){const v=aims[hole.hole]?.[c.id];return Number.isFinite(v)&&Math.abs(v)<=180?v:0;}
 function setAim(c,value){
   aims[hole.hole]={...aims[hole.hole],[c.id]:value};
-  const input=document.querySelector('[data-aim="'+c.id+'"]');
-  if(input)input.value=value;
   invalidate('Aim changed. Run again to compare the new targets.');
   persist();draw();
 }
@@ -64,7 +64,7 @@ function renderClubs(){
     top.append(check,swatch,name,remove);
     const fields=document.createElement('div');fields.className='club-fields';
     const carry=numberInput(c.carry,c.name+' carry in yards',25,400);
-    const width=numberInput(c.width??'',c.name+' width in yards',1,Math.min(200,1.9*c.carry));width.placeholder=(.22*c.carry).toFixed(1);
+    const width=numberInput((c.width??.22*c.carry).toFixed(1),c.name+' width in yards',1,Math.min(200,1.9*c.carry));width.placeholder=(.22*c.carry).toFixed(1);
     const profile=document.createElement('select');profile.setAttribute('aria-label',c.name+' rollout reference');
     for(const category of ['Woods','Hybrids','Irons','Utility']){
       const group=document.createElement('optgroup');group.label=category;
@@ -82,28 +82,23 @@ function renderClubs(){
         (reference.is_proxy?reference.source_club+' proxy':'Published '+reference.source_club+' curve');
     }
     updateReferenceNote();
-    const aim=numberInput(aimFor(c),c.name+' aim in degrees',-180,180);aim.dataset.aim=c.id;aim.disabled=!hole.eligible;
-    fields.append(field('Carry · yd',carry),field('Width · yd',width),field('Roll reference',profile),field('Aim · degrees',aim));
+    fields.append(field('Carry · yd',carry),field('Width · yd',width),field('Roll reference',profile));
     function changed(){updateReferenceNote();invalidate();persist();draw();}
     check.onchange=()=>{c.enabled=check.checked;card.classList.toggle('disabled',!c.enabled);changed();};
     name.onchange=()=>{c.name=name.value.trim()||c.name;name.value=c.name;persist();renderClubs();invalidate();};
     carry.onchange=()=>{
       const v=carry.valueAsNumber;
       if(!Number.isFinite(v)||v<25||v>400){carry.value=c.carry;return;}
-      c.carry=v;if(c.width>Math.min(200,1.9*v))c.width=null;
-      width.value=c.width??'';width.max=Math.min(200,1.9*v);width.placeholder=(.22*v).toFixed(1);changed();
+      c.carry=v;c.width=null;
+      width.value=(.22*v).toFixed(1);width.max=Math.min(200,1.9*v);width.placeholder=(.22*v).toFixed(1);changed();
     };
+    carry.oninput=()=>{if(carry.validity.valid&&Number.isFinite(carry.valueAsNumber))carry.onchange();};
     width.onchange=()=>{
       const v=width.valueAsNumber;
-      if(width.validity.badInput||width.value!==''&&(!Number.isFinite(v)||v<1||v>Math.min(200,1.9*c.carry))){width.value=c.width??'';return;}
-      c.width=width.value===''?null:v;changed();
+      if(width.validity.badInput||width.value!==''&&(!Number.isFinite(v)||v<1||v>Math.min(200,1.9*c.carry))){width.value=(c.width??.22*c.carry).toFixed(1);return;}
+      c.width=width.value===''?null:v;width.value=(c.width??.22*c.carry).toFixed(1);changed();
     };
     profile.onchange=()=>{c.profile=profile.value;changed();};
-    aim.onchange=()=>{
-      const v=aim.valueAsNumber;
-      if(!Number.isFinite(v)||Math.abs(v)>180){aim.value=aimFor(c);return;}
-      setAim(c,v);
-    };
     remove.onclick=()=>{
       clubs=clubs.filter(x=>x.id!==c.id);
       for(const entries of Object.values(aims))delete entries[c.id];
@@ -127,7 +122,7 @@ function renderNav(){
 async function image(path){
   if(!assets.has(path) && assets.size>=15){const oldest=[...assets.keys()].find(key=>!key.startsWith('grid-'));if(oldest)assets.delete(oldest);}
   if(!assets.has(path))assets.set(path,new Promise((resolve,reject)=>{
-    const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>{assets.delete(path);reject(Error('Could not load course image.'));};img.src='assets/'+path;
+    const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>{assets.delete(path);reject(Error('Could not load course image.'));};img.src='assets/'+path+(path.startsWith('grid-')?'?model=terrain-roll-v2':'');
   }));
   return assets.get(path);
 }
@@ -159,26 +154,15 @@ async function selectHole(n){
   $('holeEyebrow').textContent='PALMER / HOLE '+String(n).padStart(2,'0');
   $('holeTitle').textContent='Hole '+n+' · '+hole.yards+' yd';
   $('mapCaption').textContent='Tee below · Green above · Drag a target to aim';
-  $('mapNote').textContent='Terrain baseline · Aerial '+data.imagery_dates.map(t=>t.slice(0,10)).join(', ')+' · Approximate mapped tee';
+  $('mapNote').textContent='Terrain baseline · Reviewed surfaces · Approximate mapped tee · Sources below';
   history.replaceState(null,'','?hole='+n);
   renderNav();renderClubs();invalidate('5,000 final shots per selected variant');
   announce('');await loadFrame();
 }
-function rawToView(x,y){
-  const theta=-Math.PI/2-Math.atan2(hole.green[1]-hole.tee[1],hole.green[0]-hole.tee[0]);
-  const scale=hole.shot.pixels_per_yard*(hole.pixel_m[0]+hole.pixel_m[1])/2/YARD;
-  const dx=x-hole.tee[0],dy=y-hole.tee[1];
-  return [hole.shot.tee[0]+scale*(Math.cos(theta)*dx-Math.sin(theta)*dy),
-    hole.shot.tee[1]+scale*(Math.sin(theta)*dx+Math.cos(theta)*dy)];
-}
+function rawToView(x,y){return toFramePoint(hole,x,y);}
 function shotGeometry(club){
-  const angle=baseHeading(hole,club.carry)+(club.aim||0)*Math.PI/180;
-  const target=rawToView(hole.tee[0]+Math.cos(angle)*club.carry*YARD/hole.pixel_m[0],
-    hole.tee[1]+Math.sin(angle)*club.carry*YARD/hole.pixel_m[1]);
-  const tee=hole.shot.tee,heading=Math.atan2(target[1]-tee[1],target[0]-tee[0]);
-  return {target,tee,heading,radius:club.carry*hole.shot.pixels_per_yard,
-    outer:(club.carry+referenceRoll(club,data.rollout_profiles)*(1+(weather?.delta||0)))*hole.shot.pixels_per_yard,
-    half:Math.asin(Math.min(.98,shotWidth(club)/(2*club.carry)))};
+  const row=result?.rows.find(row=>row.id===club.id);
+  return targetGeometry(hole,club,data.rollout_profiles,weather?.delta||0,row?.meanRoll);
 }
 function mappedPoint(x,y){return [(x-transform.cx)*transform.scale+transform.w/2+pan.x,(y-transform.cy)*transform.scale+transform.h/2+pan.y];}
 function pointerPoint(e){const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};}
@@ -230,15 +214,15 @@ function draw(){
     const g=shotGeometry(c),[tx,ty]=mappedPoint(...g.tee),radius=g.radius*scale,outer=g.outer*scale;
     const color=clubColor(c);
     // Dotted rollout boundary, with transparent interior.
-    ctx.save();ctx.globalAlpha=.60;ctx.strokeStyle=color;ctx.lineWidth=.85;ctx.lineCap='round';ctx.setLineDash([.3,4]);
+    ctx.save();ctx.globalAlpha=.9;ctx.strokeStyle=color;ctx.lineWidth=1.35;ctx.lineCap='round';ctx.setLineDash([.6,3.8]);
     const start=g.heading-g.half,end=g.heading+g.half;
     const path=new Path2D();path.moveTo(tx+radius*Math.cos(start),ty+radius*Math.sin(start));
     path.lineTo(tx+outer*Math.cos(start),ty+outer*Math.sin(start));path.arc(tx,ty,outer,start,end);
     path.lineTo(tx+radius*Math.cos(end),ty+radius*Math.sin(end));ctx.stroke(path);
     ctx.restore();
-    ctx.save();ctx.globalAlpha=.68;
+    ctx.save();ctx.globalAlpha=.8;
     ctx.beginPath();ctx.arc(tx,ty,radius,start,end);
-    ctx.strokeStyle=color;ctx.lineWidth=1.15;ctx.stroke();ctx.restore();
+    ctx.strokeStyle=color;ctx.lineWidth=1.35;ctx.stroke();ctx.restore();
     const [cx,cy]=mappedPoint(...g.target);
     let handleX=cx,step=0;
     while(hitTargets.some(t=>Math.hypot(t.x-handleX,t.y-cy)<17)){
@@ -355,11 +339,15 @@ function renderResults(){
     details.textContent=percent(row.rates.fairway)+' fairway · '+row.aim.toFixed(1)+'° aim';
     const show=document.createElement('button');show.type='button';show.textContent='View shot pattern';
     show.onclick=()=>{activeId=row.id;if(view==='green')$('wholeView').click();else draw();$('mapStage').scrollIntoView({behavior:'smooth',block:'center'});};
-    card.append(name,score,cost,details,show);$('resultCards').append(card);
+    const terrain=document.createElement('p');terrain.className='terrain-effect';
+    const effect=row.terrainEffect;
+    terrain.textContent=effect?'Local terrain: '+Math.abs(effect.rollYards).toFixed(1)+' yd '+(effect.rollYards>=0?'more':'less')+' roll; '+
+      (effect.waterProbability>=0?'+':'')+(effect.waterProbability*100).toFixed(1)+' percentage points water risk versus neutral terrain at this aim.':'';
+    card.append(name,score,cost,details,terrain,show);$('resultCards').append(card);
     const tr=document.createElement('tr');if(row.id===result.recommended)tr.className='selected';
-    const other=row.rates.sand+row.rates.water+row.rates.trees+row.rates.built+row.rates.native;
+    const other=row.rates.sand+row.rates.trees+row.rates.built+row.rates.native;
     const cells=[row.name,row.aim.toFixed(1)+'°',row.score.toFixed(2),percent(row.rates.fairway),percent(row.rates.rough),
-      percent(other),percent(row.rates.unmapped),row.meanRoll.toFixed(1)+' yd',Math.round(row.remaining)+' yd'];
+      percent(row.rates.water),percent(other),percent(row.rates.unmapped),row.meanRoll.toFixed(1)+' yd',Math.round(row.remaining)+' yd'];
     cells.forEach((value,i)=>{const cell=document.createElement(i===0?'th':'td');if(i===0)cell.scope='row';cell.textContent=value;tr.append(cell);});
     $('resultsBody').append(tr);
   }
@@ -392,25 +380,81 @@ $('refreshWeather').onclick=refreshWeather;
 $('methodButton').onclick=()=>$('methodDialog').showModal();
 $('closeMethod').onclick=()=>$('methodDialog').close();
 $('methodDialog').addEventListener('click',e=>{if(e.target===$('methodDialog'))$('methodDialog').close();});
+let bookController=null;
+function showBook(){
+  $('bookShots').replaceChildren();
+  const bag=enabledClubs();
+  for(const club of bag){
+    const tr=document.createElement('tr');
+    const profile=data.rollout_profiles.find(p=>p.profile===club.profile);
+    [club.name,club.carry+' yd',shotWidth(club).toFixed(1)+' yd',profile.name+(profile.is_proxy?' (proxy)':'')].forEach((value,i)=>{
+      const td=document.createElement(i===0?'th':'td');td.textContent=value;tr.append(td);
+    });$('bookShots').append(tr);
+  }
+  $('generateBook').disabled=!bag.length;
+  $('bookWeather').textContent=weather&&Date.now()-weather.validAt<=2*3600000?'Weather snapshot: '+formatTime(weather.validAt):'Weather unavailable or stale: baseline rollout will be used.';
+  $('bookStatus').textContent=bag.length?'Includes '+bag.length+' selected shot variants. Generation may take a minute.':'Select a shot in your menu first.';
+  $('bookProgress').hidden=true;
+  $('bookDialog').showModal();
+}
+function closeBook(){bookController?.abort();$('bookDialog').close();}
+$('openBook').onclick=showBook;
+$('closeBook').onclick=closeBook;
+$('bookDialog').addEventListener('cancel',()=>bookController?.abort());
+$('bookDialog').addEventListener('click',e=>{if(e.target===$('bookDialog'))closeBook();});
+$('cancelBook').onclick=()=>bookController?.abort();
+$('editBookShots').onclick=()=>{closeBook();document.querySelector('.club-field input')?.focus();$('clubList').scrollIntoView({behavior:'smooth',block:'center'});};
+$('generateBook').onclick=async()=>{
+  if(bookController)return;
+  const controller=new AbortController();bookController=controller;
+  const snapshot=enabledClubs().map(c=>({...c}));
+  const weatherSnapshot=weather&&Date.now()-weather.validAt<=2*3600000?{...weather}:null;
+  $('generateBook').disabled=true;$('editBookShots').disabled=true;$('cancelBook').hidden=false;$('bookProgress').hidden=false;
+  $('bookProgress').value=0;$('bookStatus').textContent='Preparing your course plan…';
+  try{
+    const book=await generateYardageBook({course:data,bag:snapshot,weather:weatherSnapshot,image,gridFor,signal:controller.signal,
+      onProgress:p=>{$('bookProgress').value=p.index;$('bookStatus').textContent='Hole '+p.hole+' / '+p.total+' · '+p.stage;}});
+    if(controller.signal.aborted)return;
+    downloadBlob(book.blob,book.filename);$('bookStatus').textContent='Your personalized 18-hole book is ready. Download started.';
+    $('bookProgress').value=18;
+  }catch(e){$('bookStatus').textContent=e.name==='AbortError'?'Generation cancelled. Your shot menu is unchanged.':e.message;}
+  finally{bookController=null;$('generateBook').disabled=!clubs.some(c=>c.enabled);$('editBookShots').disabled=false;$('cancelBook').hidden=true;}
+};
+$('downloadResults').onclick=()=>{
+  if(!result)return;
+  const quote=value=>'"'+(typeof value==='string'?value.replace(/^([=+@-])/,"'$1"):String(value)).replaceAll('"','""')+'"';
+  const rows=[['Hole','Shot','Carry yd','Width yd','Aim degrees','Estimated strokes','Fairway %','Water %','Unmapped %','Average roll yd','Roll change from neutral yd']];
+  for(const row of result.rows)rows.push([result.hole,row.name,row.carry,row.width,row.aim,row.score.toFixed(3),(row.rates.fairway*100).toFixed(1),(row.rates.water*100).toFixed(1),(row.rates.unmapped*100).toFixed(1),row.meanRoll.toFixed(2),row.terrainEffect.rollYards.toFixed(2)]);
+  const csv='\ufeff'+rows.map(row=>row.map(quote).join(',')).join('\r\n');
+  downloadBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),'HomeCourseAI_Palmer_Hole_'+result.hole+'_Comparison.csv');
+};
 new ResizeObserver(()=>draw()).observe($('mapStage'));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&data&&(!weather||Date.now()-weather.fetchedAt>15*60000))refreshWeather();});
 setInterval(()=>{if(!document.hidden)refreshWeather();},15*60000);
 async function init(){
   try{
-    const response=await fetch('assets/course.json');if(!response.ok)throw Error('Course package unavailable.');
+    const response=await fetch('assets/course.json?model=terrain-roll-v2');if(!response.ok)throw Error('Course package unavailable.');
     data=await response.json();
     const stored=readStored(storeKey,null);
     clubs=Array.isArray(stored)&&stored.every(validClub)&&new Set(stored.map(c=>c.id)).size===stored.length?stored:
       data.clubs.map(c=>({id:id(),name:c.name,profile:c.profile,carry:c.carry,width:null,enabled:true}));
     const savedAims=readStored(aimKey,{});
     aims=savedAims&&typeof savedAims==='object'&&!Array.isArray(savedAims)?savedAims:{};
-    $('methodContent').innerHTML='<h3>Relative terrain tendencies</h3><p>Saved terrain drying and water-retention responses are standardized separately within fairway, rough and green across all 18 holes. The heatmap is a terrain baseline, with aerial imagery dated '+data.imagery_dates.join(', ')+'. These colors are inferred tendencies; mechanical firmness has not been field-validated.</p>'+
+    $('methodContent').innerHTML='<h3>Relative terrain tendencies</h3><p>Saved terrain drying and water-retention responses are standardized separately within fairway, rough and green across all 18 holes. The heatmap is a terrain baseline. Acquisition dates and source roles are listed at the bottom of the page. These colors are inferred tendencies; mechanical firmness has not been field-validated.</p>'+
       '<h3>Live weather context</h3><p>Open-Meteo supplies current modeled weather, recent precipitation and FAO reference evapotranspiration. The page checks for updates every 15 minutes while open. A bounded weather response adjusts simulated rollout by at most ±0.09 of the rollout multiplier. The terrain baseline stays dated. Irrigation, local rootzone construction and grass varieties remain unknown.</p>'+
       '<h3>Shot and aim simulation</h3><p>Each shot uses your carry and width. Lateral misses follow a normal distribution whose middle 80% spans the entered width. Carry standard deviation is 5% of carry. Search evaluates 25 aim angles across ±30° with 1,200 trials each, then estimates the selected aim with 5,000 fresh trials. This is a finite aim search.</p>'+
       '<h3>Estimated stroke costs</h3><p>The replaceable distance-and-lie scoring model includes assumed recovery costs for hazards and unmapped finishes. It has not been calibrated as a personalized strokes-gained model. Recommendations are withheld when at least 75% of the modeled leader’s finishes are unmapped. Short holes under 250 yards are excluded when explicit par is unavailable.</p>'+
-      '<h3>Rollout and course data</h3><p>Rollout uses the existing Longleaf TrackMan-informed table, adjusted by mapped surface and weather. The selector includes woods, hybrids, irons and a driving iron. Clubs absent from the published table are labeled as proxies and show their source curve. Modeled roll stops at mapped hazards. Named stingers and teed-down shots use your distances with the chosen reference; trajectory-specific launch and spin are not yet modeled.</p>'+
+      '<h3>Rollout and course data</h3><p>Rollout starts from the Longleaf TrackMan-informed table. The displayed same-surface terrain score changes a local rollout multiplier from 0.73 at the soft end to 1.51 at the firm end (±3.35 standard deviations), with neutral 1.00. This bounded response is a research assumption, not a fitted physical calibration. Each shot consumes its reference-roll budget along local terrain and surface friction, so water reached during rollout counts in its outcome. A neutral-terrain comparison at the same aim shows the effect separately. Weather adds at most ±0.09 within those bounds. The selector includes woods, hybrids, irons and a driving iron. Clubs absent from the published table are labeled as proxies and show their source curve. Modeled roll stops at mapped hazards. Named stingers and teed-down shots use your distances with the chosen reference; trajectory-specific launch and spin are not yet modeled.</p>'+
       '<p><a href="https://longleafgfc.com/wp-content/uploads/sites/9351/2024/02/Longleaf-Tee-System.pdf" target="_blank" rel="noopener">Longleaf rollout reference</a> · <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener">Weather documentation</a></p>'+
       '<h3>Credits and privacy</h3><p>USDA NAIP aerial imagery; OpenStreetMap contributors for mapped course features; user-reviewed surface outlines. Shot menus are stored on your device. The weather provider receives a request for the course coordinates. Simulation runs in your browser.</p><p><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap attribution and license</a></p>';
+    $('sourceDetails').innerHTML='<p>The map combines a structural baseline with separate, time-stamped condition evidence. The baseline is not a current photograph, and weather refreshes do not replace it.</p>'+
+      '<ul><li><strong>Baseline imagery:</strong> USDA NAIP visible + near-infrared, acquired '+data.imagery_dates.map(t=>t.slice(0,10)).join(', ')+'. Used for the aerial backdrop and surface review; old vegetation indices are not direct firmness measurements.</li>'+
+      '<li><strong>Terrain:</strong> USGS 3DEP 1 m LiDAR-derived DEM, FL Peninsular FDEM 2018 project. Drainage, retention, exposure, slope, topographic position, and shade inform a saved terrain proxy. Regridding to the image does not increase the original terrain resolution.</li>'+
+      '<li><strong>Verification imagery:</strong> '+data.provenance.satellite_check.scenes+' archived Sentinel-2 scenes, latest acquisition '+new Date(data.provenance.satellite_check.latest_acquired_at).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})+'. Native 20 m NIR/SWIR moisture checks require clear, sufficiently pure same-surface cells. These checks are part of the research pipeline; this hosted demo does not automatically ingest new satellite scenes or certify model drift.</li>'+
+      '<li><strong>Weather:</strong> Open-Meteo modeled current conditions, precipitation and FAO reference ET₀. Rain over the past 6, 24, and 72 h and reference ET₀ over the past 24 h contribute to the bounded rollout adjustment. The next-day rain forecast is context only. ET₀ represents atmospheric water demand, not measured turf water loss or irrigation.</li>'+
+      '<li><strong>Simulation:</strong> central 80% lateral pattern; default width 22% of carry; carry standard deviation 5%; 25 aim candidates over ±30° with 1,200 draws each, then 5,000 fresh draws per selected shot. Terrain response is bounded at 0.73–1.51; weather changes that multiplier by at most ±0.09. Same-surface comparisons use all 18 reviewed holes.</li></ul>'+
+      '<p><a href="https://www.usgs.gov/3d-elevation-program-standards-and-specifications" target="_blank" rel="noopener">USGS 3DEP</a> · <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/UserGuides/Sentinel2BandsComposites.html" target="_blank" rel="noopener">Sentinel-2 bands</a> · <a href="https://www.fao.org/4/x0490e/x0490e08.htm" target="_blank" rel="noopener">FAO ET₀</a> · <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener">Weather API</a></p>';
+    $('openBook').disabled=false;
     const requested=Number(new URLSearchParams(location.search).get('hole'));
     await selectHole(data.holes.some(h=>h.hole===requested)?requested:1);
     refreshWeather();

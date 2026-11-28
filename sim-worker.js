@@ -19,6 +19,14 @@ self.onmessage=({data})=>{
       results.push(simulate({hole,grid,club:{...club,aim},profiles,draws:finalDraws,weatherDelta,keepShots:true}));
       self.postMessage({type:'progress',completed:index+1,total:clubs.length});
     }
+    for(let index=0;index<results.length;index++){
+      const row=results[index];
+      const neutral=simulate({hole,grid,club:{...clubs[index],aim:row.aim},profiles,draws:finalDraws,
+        weatherDelta,useTerrain:false});
+      row.terrainEffect={rollYards:row.meanRoll-neutral.meanRoll,
+        waterProbability:row.rates.water-neutral.rates.water,
+        strokeCost:row.score-neutral.score};
+    }
     const sorted=[...results].sort((a,b)=>a.score-b.score);
     const leader=sorted[0],runner=sorted[1];
     const gap=runner?pairedDifference(runner.scores,leader.scores):null;
