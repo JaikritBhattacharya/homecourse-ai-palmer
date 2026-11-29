@@ -154,8 +154,8 @@ async function selectHole(n){
   $('holeEyebrow').textContent='PALMER / HOLE '+String(n).padStart(2,'0');
   $('holeTitle').textContent='Hole '+n+' · '+hole.yards+' yd';
   $('mapCaption').textContent='Tee below · Green above · Drag a target to aim';
-  $('mapNote').textContent='Terrain baseline · Reviewed surfaces · Approximate mapped tee · Sources below';
-  history.replaceState(null,'','?hole='+n);
+  $('mapNote').textContent='Relative terrain tendencies · Approximate mapped tee';
+  const params=new URLSearchParams(location.search);params.set('hole',n);history.replaceState(null,'','?'+params.toString());
   renderNav();renderClubs();invalidate('5,000 final shots per selected variant');
   announce('');await loadFrame();
 }
@@ -432,6 +432,7 @@ new ResizeObserver(()=>draw()).observe($('mapStage'));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&data&&(!weather||Date.now()-weather.fetchedAt>15*60000))refreshWeather();});
 setInterval(()=>{if(!document.hidden)refreshWeather();},15*60000);
 async function init(){
+  document.documentElement.classList.toggle('native-shell',new URLSearchParams(location.search).get('native')==='1');
   try{
     const response=await fetch('assets/course.json?model=terrain-roll-v2');if(!response.ok)throw Error('Course package unavailable.');
     data=await response.json();
@@ -440,20 +441,9 @@ async function init(){
       data.clubs.map(c=>({id:id(),name:c.name,profile:c.profile,carry:c.carry,width:null,enabled:true}));
     const savedAims=readStored(aimKey,{});
     aims=savedAims&&typeof savedAims==='object'&&!Array.isArray(savedAims)?savedAims:{};
-    $('methodContent').innerHTML='<h3>Relative terrain tendencies</h3><p>Saved terrain drying and water-retention responses are standardized separately within fairway, rough and green across all 18 holes. The heatmap is a terrain baseline. Acquisition dates and source roles are listed at the bottom of the page. These colors are inferred tendencies; mechanical firmness has not been field-validated.</p>'+
-      '<h3>Live weather context</h3><p>Open-Meteo supplies current modeled weather, recent precipitation and FAO reference evapotranspiration. The page checks for updates every 15 minutes while open. A bounded weather response adjusts simulated rollout by at most ±0.09 of the rollout multiplier. The terrain baseline stays dated. Irrigation, local rootzone construction and grass varieties remain unknown.</p>'+
-      '<h3>Shot and aim simulation</h3><p>Each shot uses your carry and width. Lateral misses follow a normal distribution whose middle 80% spans the entered width. Carry standard deviation is 5% of carry. Search evaluates 25 aim angles across ±30° with 1,200 trials each, then estimates the selected aim with 5,000 fresh trials. This is a finite aim search.</p>'+
-      '<h3>Estimated stroke costs</h3><p>The replaceable distance-and-lie scoring model includes assumed recovery costs for hazards and unmapped finishes. It has not been calibrated as a personalized strokes-gained model. Recommendations are withheld when at least 75% of the modeled leader’s finishes are unmapped. Short holes under 250 yards are excluded when explicit par is unavailable.</p>'+
-      '<h3>Rollout and course data</h3><p>Rollout starts from the Longleaf TrackMan-informed table. The displayed same-surface terrain score changes a local rollout multiplier from 0.73 at the soft end to 1.51 at the firm end (±3.35 standard deviations), with neutral 1.00. This bounded response is a research assumption, not a fitted physical calibration. Each shot consumes its reference-roll budget along local terrain and surface friction, so water reached during rollout counts in its outcome. A neutral-terrain comparison at the same aim shows the effect separately. Weather adds at most ±0.09 within those bounds. The selector includes woods, hybrids, irons and a driving iron. Clubs absent from the published table are labeled as proxies and show their source curve. Modeled roll stops at mapped hazards. Named stingers and teed-down shots use your distances with the chosen reference; trajectory-specific launch and spin are not yet modeled.</p>'+
-      '<p><a href="https://longleafgfc.com/wp-content/uploads/sites/9351/2024/02/Longleaf-Tee-System.pdf" target="_blank" rel="noopener">Longleaf rollout reference</a> · <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener">Weather documentation</a></p>'+
-      '<h3>Credits and privacy</h3><p>USDA NAIP aerial imagery; OpenStreetMap contributors for mapped course features; user-reviewed surface outlines. Shot menus are stored on your device. The weather provider receives a request for the course coordinates. Simulation runs in your browser.</p><p><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap attribution and license</a></p>';
-    $('sourceDetails').innerHTML='<p>The map combines a structural baseline with separate, time-stamped condition evidence. The baseline is not a current photograph, and weather refreshes do not replace it.</p>'+
-      '<ul><li><strong>Baseline imagery:</strong> USDA NAIP visible + near-infrared, acquired '+data.imagery_dates.map(t=>t.slice(0,10)).join(', ')+'. Used for the aerial backdrop and surface review; old vegetation indices are not direct firmness measurements.</li>'+
-      '<li><strong>Terrain:</strong> USGS 3DEP 1 m LiDAR-derived DEM, FL Peninsular FDEM 2018 project. Drainage, retention, exposure, slope, topographic position, and shade inform a saved terrain proxy. Regridding to the image does not increase the original terrain resolution.</li>'+
-      '<li><strong>Verification imagery:</strong> '+data.provenance.satellite_check.scenes+' archived Sentinel-2 scenes, latest acquisition '+new Date(data.provenance.satellite_check.latest_acquired_at).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})+'. Native 20 m NIR/SWIR moisture checks require clear, sufficiently pure same-surface cells. These checks are part of the research pipeline; this hosted demo does not automatically ingest new satellite scenes or certify model drift.</li>'+
-      '<li><strong>Weather:</strong> Open-Meteo modeled current conditions, precipitation and FAO reference ET₀. Rain over the past 6, 24, and 72 h and reference ET₀ over the past 24 h contribute to the bounded rollout adjustment. The next-day rain forecast is context only. ET₀ represents atmospheric water demand, not measured turf water loss or irrigation.</li>'+
-      '<li><strong>Simulation:</strong> central 80% lateral pattern; default width 22% of carry; carry standard deviation 5%; 25 aim candidates over ±30° with 1,200 draws each, then 5,000 fresh draws per selected shot. Terrain response is bounded at 0.73–1.51; weather changes that multiplier by at most ±0.09. Same-surface comparisons use all 18 reviewed holes.</li></ul>'+
-      '<p><a href="https://www.usgs.gov/3d-elevation-program-standards-and-specifications" target="_blank" rel="noopener">USGS 3DEP</a> · <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/UserGuides/Sentinel2BandsComposites.html" target="_blank" rel="noopener">Sentinel-2 bands</a> · <a href="https://www.fao.org/4/x0490e/x0490e08.htm" target="_blank" rel="noopener">FAO ET₀</a> · <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener">Weather API</a></p>';
+    $('methodContent').innerHTML='<p>Map colors show relative firm and soft terrain tendencies. Live weather adds current context and adjusts estimated rollout; it does not turn the map into a real-time measurement of every spot.</p>'+
+      '<p>Shot strategies are estimates based on your entered distances and pattern. Actual bounces, rollout, and tournament setup can differ. Recommendations are withheld when there is too little mapped coverage.</p>'+
+      '<p>Check the actual tee, hazards, and course conditions before playing. Your shot menu stays on this device.</p>';
     $('openBook').disabled=false;
     const requested=Number(new URLSearchParams(location.search).get('hole'));
     await selectHole(data.holes.some(h=>h.hole===requested)?requested:1);

@@ -27,3 +27,5 @@
 .book-actions{display:flex;gap:12px;margin-top:22px}.book-actions .primary{width:auto;flex:1}.book-actions .quiet{flex-shrink:0}#bookStatus{font-size:14px;overflow-wrap:anywhere}#bookProgress{width:100%;margin-top:22px;accent-color:#3e8151}dialog{max-height:90vh;overflow:auto}#bookShots th{white-space:normal;overflow-wrap:anywhere;max-width:220px}
 @media(max-width:980px){.research-grid{grid-template-columns:1fr 1fr}.research-heading{gap:30px}.book-section{gap:25px}.book-section .primary{width:230px}}
 @media(max-width:700px){.product-steps,.research-grid,.research-heading{grid-template-columns:1fr;gap:24px}.product-steps{margin-top:35px}.research-section{margin-top:42px}.research-heading h2{font-size:29px}.book-section{display:block;padding:25px}.book-section h2{font-size:27px}.book-section .primary{width:100%;margin-top:22px}.source-details{padding:16px}.book-actions{flex-direction:column}.book-actions .primary{width:100%}.book-link{font-size:13px}.intro-copy{max-width:570px}}
+
+.native-shell .topbar{display:none}.native-shell .intro{padding-top:25px}.native-shell footer{padding-bottom:30px}

@@ -159,7 +159,7 @@ export async function generateYardageBook({course,bag,weather,image,gridFor,sign
   if(snapshot.length>coverCount)text(ctx,'Additional shots continue on the next page.',28,coverCount*30+283,10,MUTED);
   const weatherLabel=weather?'Weather model as of '+new Date(weather.validAt).toLocaleString():'Weather unavailable; baseline rollout';
   paragraph(ctx,weatherLabel,28,483,345,10);
-  paragraph(ctx,'Terrain and weather inform these estimates. Confirm tournament tees and course setup. Sources and research assumptions appear at the end.',28,523,345,9);
+  paragraph(ctx,'Terrain and weather inform these estimates. Confirm tournament tees and course setup. Practical map notes appear at the end.',28,523,345,9);
   const first=course.holes[0],prefix=first.frames.whole.prefix;
   const aerial=await image(prefix+'.jpg'),heat=await image(prefix+'-heat.png');
   drawHoleMap(ctx,first,{aerial,heat},[],null,course.rollout_profiles,0,{x:396,y:64,w:299,h:490});
@@ -228,25 +228,27 @@ export async function generateYardageBook({course,bag,weather,image,gridFor,sign
     addCanvas(pdf,canvas);
     onProgress({hole:hole.hole,index:index+1,total:course.holes.length,stage:'Page complete'});
   }
-  const notes=newPage('RESEARCH NOTES & SOURCES',generatedAt);
-  text(notes.ctx,'The model behind your plan.',28,85,27,INK,true);
-  let y=122;
+  const notes=newPage('YOUR COURSE NOTES',generatedAt);
+  text(notes.ctx,'A little context for your round.',28,85,27,INK,true);
+  let y=136;
   const sections=[
-    ['Baseline imagery', 'USDA NAIP visible and near-infrared aerial imagery, acquired '+course.imagery_dates.map(t=>t.slice(0,10)).join(', ')+'. This structural backdrop is separate from live weather. User-drawn fairway, rough, and green boundaries define surface comparisons.'],
-    ['Terrain and weather', 'USGS 3DEP one-meter LiDAR-derived elevation supports slope, drainage, retention, exposure, and topographic position. Shade contributes to the terrain proxy. Recent rain and 24-hour FAO reference ET0 adjust rollout using the weather snapshot shown on the cover. Irrigation and actual rootzones remain unknown.'],
-    ['Shot model', 'Width is the central 80% of a normal lateral shot pattern. Carry standard deviation is 5%. Search compares 25 aim offsets within +/-30 degrees using 1,200 shots per offset, then evaluates each selected aim with 5,000 fresh shots. Roll begins from Longleaf TrackMan-informed curves; some club references are explicit proxies.'],
-    ['How the heatmap affects strategy', 'The same-surface terrain score sets a bounded roll multiplier of 0.73 to 1.51, with neutral 1.00. Weather adds at most +/-0.09 within those bounds. Each simulated shot consumes reference-roll distance along local terrain and lies, stopping at mapped hazards. The terrain effect compares the same shots and aim with neutral terrain.'],
-    ['Interpretation and limits', 'These are relative terrain tendencies and replaceable distance-and-lie stroke estimates, not measured mechanical firmness or calibrated strokes gained. Archived Sentinel-2 moisture checks are independent research evidence, not a live validation feed. Short holes have no tee optimization. Recommendations are withheld when coverage is insufficient. A dotted boundary shows average modeled roll, not a guarantee or prediction interval.']
+    ['Read the colors', 'Blue indicates a softer terrain tendency; coral indicates a firmer tendency, relative to the same type of surface across the course. Unshaded areas may be near average or lack an estimate.'],
+    ['Carry, then rollout', 'Solid arcs show your carry pattern. Connected dotted outlines show estimated average rollout. Green marks the recommended carry aim point. Your shot menu appears on the cover.'],
+    ['Use the latest context', 'This book captures the available course weather at generation time. Weather changes; open HomeCourseAI before your round for the latest context and a fresh comparison. The terrain map is a baseline rather than a real-time firmness measurement.'],
+    ['Make it your plan', 'Recommendations use your entered shot distances and widths. They are strategy estimates, not guarantees. A recommendation may be withheld when mapped coverage is insufficient. Short holes show approach maps rather than tee-shot optimization.'],
+    ['Before you play', 'Confirm the actual tee, tournament setup, hazards, and conditions. Irrigation, maintenance, wind, and launch conditions can change how a shot plays. Course imagery and terrain: USDA NAIP / USGS 3DEP. Mapped features: OpenStreetMap contributors. Weather: Open-Meteo, CC BY 4.0.']
   ];
-  for(const [heading,body] of sections){
-    text(notes.ctx,heading,28,y,12,INK,true);
-    y=paragraph(notes.ctx,body,28,y+19,660,10,MUTED)+17;
-  }
+  for(const [heading,body] of sections){text(notes.ctx,heading,28,y,12,INK,true);y=paragraph(notes.ctx,body,28,y+19,660,11,MUTED)+24;}
   addCanvas(pdf,notes.canvas);
   return {blob:pdf.output('blob'),filename:'HomeCourseAI_Palmer_Personalized_Yardage_Book.pdf'};
 }
 
 export function downloadBlob(blob,filename) {
+  if(globalThis.webkit?.messageHandlers?.hcaiDownloads){
+    const reader=new FileReader();
+    reader.onload=()=>globalThis.webkit.messageHandlers.hcaiDownloads.postMessage({filename,type:blob.type,data:String(reader.result).split(',')[1]});
+    reader.readAsDataURL(blob);return;
+  }
   const url=URL.createObjectURL(blob),link=document.createElement('a');
   link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);

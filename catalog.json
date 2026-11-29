@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "requestEmail": "jaikritbhattacharya+golf@gmail.com",
+  "courses": [
+    {
+      "id": "reunion-palmer",
+      "name": "Reunion Resort \u00b7 Palmer",
+      "location": "Kissimmee, Florida",
+      "holes": 18,
+      "status": "ready",
+      "image": "assets/hole-1-whole.jpg",
+      "path": "play.html?course=reunion-palmer",
+      "description": "18 hole maps. Green close-ups. A smarter plan off the tee."
+    }
+  ]
+}
